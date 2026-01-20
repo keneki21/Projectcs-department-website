@@ -1,0 +1,102 @@
+name: CD - Deploy to Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy to Render.com (Production)
+    runs-on: ubuntu-latest
+    environment: production
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:prod-${{ github.sha }}
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:prod-latest
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy to Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_PROD_SERVICE_ID }}
+        run: |
+          curl -X POST \
+            -H "Accept: application/json" \
+            -H "Authorization: Bearer $RENDER_API_KEY" \
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys"
+
+      - name: Wait for deployment
+        run: sleep 30
+
+      - name: Verify deployment
+        env:
+          PROD_URL: ${{ secrets.PROD_WEBSITE_URL }}
+        run: |
+          response=$(curl -s -o /dev/null -w "%{http_code}" $PROD_URL)
+          if [ $response -eq 200 ]; then
+            echo "✅ Deployment successful! Website is accessible at $PROD_URL"
+          else
+            echo "❌ Deployment verification failed. HTTP status: $response"
+            exit 1
+          fi
+
+      - name: Run smoke tests
+        env:
+          PROD_URL: ${{ secrets.PROD_WEBSITE_URL }}
+        run: |
+          echo "Running smoke tests on production..."
+          
+          # Test home page
+          curl -f $PROD_URL/index.html || exit 1
+          
+          # Test other pages
+          curl -f $PROD_URL/courses.html || exit 1
+          curl -f $PROD_URL/faculty.html || exit 1
+          curl -f $PROD_URL/admissions.html || exit 1
+          curl -f $PROD_URL/contact.html || exit 1
+          
+          # Test CSS
+          curl -f $PROD_URL/css/style.css || exit 1
+          
+          echo "✅ All smoke tests passed!"
+
+      - name: Create deployment tag
+        if: success()
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          TAG_NAME="prod-$(date +'%Y%m%d-%H%M%S')"
+          git tag -a $TAG_NAME -m "Production deployment on $(date)"
+          git push origin $TAG_NAME || echo "Tag push failed (might need permissions)"
+
+      - name: Deployment notification
+        if: always()
+        run: |
+          if [ ${{ job.status }} == 'success' ]; then
+            echo "🚀 Successfully deployed to Production environment!"
+            echo "URL: ${{ secrets.PROD_WEBSITE_URL }}"
+          else
+            echo "❌ Deployment to Production environment failed!"
+          fi

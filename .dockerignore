@@ -1,0 +1,35 @@
+# Docker ignore file
+# Ignore git files
+.git
+.gitignore
+.gitattributes
+
+# Ignore documentation files (except those needed for the site)
+*.md
+!README.md
+
+# Ignore CI/CD files
+.github
+
+# Ignore development files
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Ignore OS files
+.DS_Store
+Thumbs.db
+
+# Ignore Docker files
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Ignore logs
+*.log
+
+# Ignore temporary files
+tmp/
+temp/

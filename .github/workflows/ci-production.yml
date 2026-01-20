@@ -1,0 +1,105 @@
+name: CI - Production Environment
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  lint-html-css:
+    name: Lint HTML and CSS
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install HTMLHint
+        run: npm install -g htmlhint
+
+      - name: Install Stylelint
+        run: npm install -g stylelint stylelint-config-standard
+
+      - name: Create Stylelint config
+        run: |
+          echo '{"extends": "stylelint-config-standard", "rules": {"selector-class-pattern": null}}' > .stylelintrc.json
+
+      - name: Lint HTML files
+        run: htmlhint "*.html"
+
+      - name: Lint CSS files
+        run: stylelint "css/**/*.css"
+
+  build-docker-image:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    needs: lint-html-css
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:prod-${{ github.sha }}
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:prod-latest
+            ${{ secrets.DOCKER_USERNAME }}/cs-department-website:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Test Docker image
+        run: |
+          docker build -t test-image .
+          docker run -d -p 8080:80 --name test-container test-image
+          sleep 5
+          curl -f http://localhost:8080 || exit 1
+          docker stop test-container
+          docker rm test-container
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: build-docker-image
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '0'
+
+  notify-success:
+    name: Notify CI Success
+    runs-on: ubuntu-latest
+    needs: [build-docker-image, security-scan]
+    if: success()
+    
+    steps:
+      - name: CI Success
+        run: echo "✅ All CI checks passed for Production environment!"
